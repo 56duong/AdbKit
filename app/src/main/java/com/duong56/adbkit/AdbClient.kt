@@ -54,8 +54,31 @@ class AdbClient {
 
     fun runCommand(command: String) {
         Thread {
-            try { shell?.write((command + "\n").toByteArray()) }
-            catch (e: Exception) { Log.e("ADB", "Command failed: ${e.message}") }
+            try {
+                val cmdStream = connection?.open("shell:$command")
+                if (cmdStream == null) {
+                    outputListener?.invoke("$ $command\n(not connected)\n\n")
+                    return@Thread
+                }
+
+                outputListener?.invoke("$ $command\n")
+
+                try {
+                    while (true) {
+                        val data = cmdStream.read()
+                        if (data.isEmpty()) break
+                        outputListener?.invoke(String(data, Charsets.UTF_8))
+                    }
+                } catch (e: Exception) {
+                    // stream closed / EOF — normal for one-shot exec
+                }
+
+                try { cmdStream.close() } catch (_: Exception) {}
+                outputListener?.invoke("\n")
+            } catch (e: Exception) {
+                Log.e("ADB", "Command failed: ${e.message}")
+                outputListener?.invoke("Error: ${e.message}\n")
+            }
         }.start()
     }
 
