@@ -1,6 +1,7 @@
 package com.duong56.adbkit.screens
 
 import android.content.Context
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
@@ -9,6 +10,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -23,25 +28,58 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object About : Screen("about", "About", Icons.Default.Info)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(adbClient: AdbClient, context: Context) {
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Remote) }
     var isConnected by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("Not connected") }
     var consoleLog by remember { mutableStateOf("") }
+    val console = remember { ConsoleState() }
+    LaunchedEffect(console) {
+        while (true) { console.flush(); delay(200) }
+    }
+    var isConnecting by remember { mutableStateOf(false) }
+    // True after the user taps Disconnect, until they connect again or open the app afresh
+    var userDisconnected by rememberSaveable { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("adb_prefs", Context.MODE_PRIVATE) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Connect when the app opens or returns to the foreground, if enabled by the checkbox
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val ip = prefs.getString("last_ip", null)
+            if (event == Lifecycle.Event.ON_START && !isConnecting && ip != null &&
+                prefs.getBoolean("auto_connect", false) && !userDisconnected
+            ) {
+                isConnecting = true
+                isConnected = false
+                statusMessage = "Reconnecting..."
+                adbClient.disconnect() // drop the old, possibly dead, connection
+                adbClient.connect(context, ip) { success, msg ->
+                    isConnecting = false
+                    isConnected = success
+                    statusMessage = msg
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val screens = listOf(Screen.Remote, Screen.System, Screen.Console, Screen.Apps, Screen.About)
 
     // Collect ADB output
     LaunchedEffect(Unit) {
         adbClient.setOutputListener { output ->
-            consoleLog = (consoleLog + output).takeLast(8000)
+            consoleLog = (consoleLog + output).takeLast(20000)
         }
     }
 
     Scaffold(
         containerColor = Bg,
         bottomBar = {
+            // Hidden while typing, to leave room for output
             NavigationBar(
                 containerColor = BgCard,
                 tonalElevation = 0.dp,
@@ -89,6 +127,9 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
                         context = context,
                         isConnected = isConnected,
                         statusMessage = statusMessage,
+                        isConnecting = isConnecting,
+                        onConnectingChange = { isConnecting = it },
+                        onUserDisconnectedChange = { userDisconnected = it },
                         onConnectionChange = { connected, msg ->
                             isConnected = connected
                             statusMessage = msg
@@ -102,6 +143,7 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
                         adbClient = adbClient,
                         isConnected = isConnected,
                         log = consoleLog,
+                        state = console,
                         onClear = { consoleLog = "" }
                     )
                     Screen.Apps -> AppsScreen(

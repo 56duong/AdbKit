@@ -9,9 +9,14 @@ import com.duong56.adbkit.adblib.AdbCrypto
 import com.duong56.adbkit.adblib.AdbStream
 import java.io.InputStream
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Timer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.schedule
 
 class AdbClient {
 
@@ -25,6 +30,7 @@ class AdbClient {
 
     fun connect(context: Context, host: String, onResult: (Boolean, String) -> Unit) {
         Thread {
+            val socket = Socket()
             try {
                 val priv = File(context.filesDir, "priv.key")
                 val pub  = File(context.filesDir, "pub.key")
@@ -37,13 +43,23 @@ class AdbClient {
                     c
                 }
 
-                val socket = Socket(host, 5555)
-                connection = AdbConnection.create(socket, crypto)
-                connection!!.connect()
+                socket.connect(InetSocketAddress(host, 5555), 5_000)
+                val conn = AdbConnection.create(socket, crypto)
+                connection = conn
+
+                // Give up if the handshake stalls (10 s leaves time to tap "Allow" on the device)
+                val watchdog = Timer()
+                watchdog.schedule(10_000L) { socket.close() }
+                try {
+                    conn.connect()
+                } finally {
+                    watchdog.cancel()
+                }
 
                 Log.d("ADB", "Connected + Shell opened")
                 onResult(true, "Connected to $host")
             } catch (e: Exception) {
+                try { socket.close() } catch (_: Exception) {}
                 Log.e("ADB", "Connect failed: ${e.message}")
                 onResult(false, e.message ?: "Connection failed")
             }
@@ -84,6 +100,38 @@ class AdbClient {
 
     fun runShell(command: String) = runCommand(command)
 
+    /** Streams logcat until the returned function is called or the connection drops. */
+    fun startLogcat(onLine: (String) -> Unit, onEnd: (String?) -> Unit): () -> Unit {
+        val stopped = AtomicBoolean(false)
+        val stream = AtomicReference<AdbStream?>()
+        Thread {
+            var error: String? = null
+            try {
+                val s = connection?.open("shell:logcat -v threadtime -T 1000") ?: throw IllegalStateException("Not connected")
+                stream.set(s)
+                if (stopped.get()) s.close()
+                val line = java.io.ByteArrayOutputStream()
+                while (!stopped.get()) {
+                    for (b in s.read()) {
+                        if (b == '\n'.code.toByte()) {
+                            onLine(line.toString("UTF-8").trimEnd('\r'))
+                            line.reset()
+                        } else line.write(b.toInt())
+                    }
+                }
+            } catch (e: Exception) {
+                error = e.message
+            }
+            try { stream.get()?.close() } catch (_: Exception) {}
+            onEnd(if (stopped.get()) null else error)
+        }.start()
+        return {
+            stopped.set(true)
+            // close() writes to the socket, so keep it off the main thread
+            Thread { try { stream.get()?.close() } catch (_: Exception) {} }.start()
+        }
+    }
+
     fun setBrightness(value: Int) {
         runCommand("settings put system screen_brightness $value")
     }
@@ -120,24 +168,24 @@ class AdbClient {
     fun getDeviceInfo(callback: (Map<String, String>) -> Unit) {
         runCommandWithOutput(
             "echo MODEL:\$(getprop ro.product.model);" +
-            "echo BRAND:\$(getprop ro.product.brand);" +
-            "echo ANDROID:\$(getprop ro.build.version.release);" +
-            "echo SDK:\$(getprop ro.build.version.sdk);" +
-            "echo BUILD:\$(getprop ro.build.display.id);" +
-            "echo SERIAL:\$(getprop ro.serialno);" +
-            "echo BOARD:\$(getprop ro.product.board);" +
-            "echo CPU_ABI:\$(getprop ro.product.cpu.abi);" +
-            "echo TOTAL_RAM:\$(cat /proc/meminfo | grep MemTotal | awk '{print \$2}');" +
-            "echo FREE_RAM:\$(cat /proc/meminfo | grep MemAvailable | awk '{print \$2}');" +
-            "echo STORAGE:\$(df /data | tail -1 | awk '{print \$2}');" +
-            "echo FREE_STORAGE:\$(df /data | tail -1 | awk '{print \$4}');" +
-            "echo UPTIME:\$(uptime | sed 's/.*up //' | sed 's/,.*//');" +
-            "echo RESOLUTION:\$(wm size | awk '{print \$3}');" +
-            "echo DENSITY:\$(wm density | awk '{print \$3}');" +
-            "echo BATTERY:\$(dumpsys battery | grep level | awk '{print \$2}');" +
-            "echo BATTERY_STATUS:\$(dumpsys battery | grep status | head -1 | awk '{print \$2}');" +
-            "echo IP:\$(ip addr show wlan0 | grep 'inet ' | awk '{print \$2}');" +
-            "echo WIFI_SSID:\$(dumpsys wifi | grep 'mWifiInfo' | grep -o 'SSID: [^,]*' | head -1);"
+                    "echo BRAND:\$(getprop ro.product.brand);" +
+                    "echo ANDROID:\$(getprop ro.build.version.release);" +
+                    "echo SDK:\$(getprop ro.build.version.sdk);" +
+                    "echo BUILD:\$(getprop ro.build.display.id);" +
+                    "echo SERIAL:\$(getprop ro.serialno);" +
+                    "echo BOARD:\$(getprop ro.product.board);" +
+                    "echo CPU_ABI:\$(getprop ro.product.cpu.abi);" +
+                    "echo TOTAL_RAM:\$(cat /proc/meminfo | grep MemTotal | awk '{print \$2}');" +
+                    "echo FREE_RAM:\$(cat /proc/meminfo | grep MemAvailable | awk '{print \$2}');" +
+                    "echo STORAGE:\$(df /data | tail -1 | awk '{print \$2}');" +
+                    "echo FREE_STORAGE:\$(df /data | tail -1 | awk '{print \$4}');" +
+                    "echo UPTIME:\$(uptime | sed 's/.*up //' | sed 's/,.*//');" +
+                    "echo RESOLUTION:\$(wm size | awk '{print \$3}');" +
+                    "echo DENSITY:\$(wm density | awk '{print \$3}');" +
+                    "echo BATTERY:\$(dumpsys battery | grep level | awk '{print \$2}');" +
+                    "echo BATTERY_STATUS:\$(dumpsys battery | grep status | head -1 | awk '{print \$2}');" +
+                    "echo IP:\$(ip addr show wlan0 | grep 'inet ' | awk '{print \$2}');" +
+                    "echo WIFI_SSID:\$(dumpsys wifi | grep 'mWifiInfo' | grep -o 'SSID: [^,]*' | head -1);"
         ) { output ->
             val map = mutableMapOf<String, String>()
             output.lines().forEach { line ->

@@ -116,11 +116,11 @@ public class AdbStream implements Closeable {
 
         synchronized (readQueue) {
             /* Wait for the connection to close or data to be received */
-            while (!isClosed && (data = readQueue.poll()) == null) {
+            while ((data = readQueue.poll()) == null && !isClosed) {
                 readQueue.wait();
             }
 
-            if (isClosed) {
+            if (data == null) {
                 throw new IOException("Stream closed");
             }
         }

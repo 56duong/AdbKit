@@ -39,6 +39,9 @@ fun RemoteScreen(
     context: Context,
     isConnected: Boolean,
     statusMessage: String,
+    isConnecting: Boolean,
+    onConnectingChange: (Boolean) -> Unit,
+    onUserDisconnectedChange: (Boolean) -> Unit,
     onConnectionChange: (Boolean, String) -> Unit
 ) {
     val prefs = remember { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
@@ -53,7 +56,7 @@ fun RemoteScreen(
         mutableStateOf(loadQuickLaunches(prefs))
     }
 
-    var isConnecting by remember { mutableStateOf(false) }
+    var autoConnect by remember { mutableStateOf(prefs.getBoolean("auto_connect", false)) }
     var showAddLaunchDialog by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
@@ -107,12 +110,29 @@ fun RemoteScreen(
                     colors = adbTextFieldColors()
                 )
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        autoConnect = !autoConnect
+                        prefs.edit().putBoolean("auto_connect", autoConnect).apply()
+                    }
+                ) {
+                    Checkbox(
+                        checked = autoConnect,
+                        onCheckedChange = null,
+                        modifier = Modifier.padding(8.dp),
+                        colors = CheckboxDefaults.colors(checkedColor = Accent, uncheckedColor = TextSecondary)
+                    )
+                    Text("Auto-connect when opening the app", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            isConnecting = true
+                            onConnectingChange(true)
+                            onUserDisconnectedChange(false)
                             adbClient.connect(context, ip) { success, msg ->
-                                isConnecting = false
+                                onConnectingChange(false)
                                 onConnectionChange(success, msg)
                             }
                         },
@@ -132,6 +152,7 @@ fun RemoteScreen(
 
                     OutlinedButton(
                         onClick = {
+                            onUserDisconnectedChange(true)
                             adbClient.disconnect()
                             onConnectionChange(false, "Disconnected")
                         },
