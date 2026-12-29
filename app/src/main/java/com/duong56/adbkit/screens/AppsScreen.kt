@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.duong56.adbkit.*
+import com.duong56.adbkit.components.ConfirmDialog
 import com.duong56.adbkit.components.DisconnectedHint
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.ui.theme.*
@@ -39,7 +40,7 @@ private fun iconColorForPackage(pkg: String): Color {
 }
 
 /** Returns Pair(displayName, sizeBytes) for a content URI, or null values if unavailable. */
-private fun uriMeta(context: android.content.Context, uri: Uri): Pair<String, Long> {
+internal fun uriMeta(context: android.content.Context, uri: Uri): Pair<String, Long> {
     var name = uri.lastPathSegment ?: "unknown.apk"
     var size = -1L
     try {
@@ -76,12 +77,57 @@ fun AppsScreen(adbClient: AdbClient, isConnected: Boolean) {
     var searchQuery by remember { mutableStateOf("") }
     var filterMode  by remember { mutableStateOf(0) }
 
+    var toDisable by remember { mutableStateOf<AppInfo?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun setEnabled(app: AppInfo, enabled: Boolean) {
+        adbClient.setAppEnabled(app.packageName, enabled) { success, message ->
+            if (success) apps = apps.map {
+                if (it.packageName == app.packageName) it.copy(isDisabled = !enabled) else it
+            } else error = message
+        }
+    }
+
+    fun uninstall(app: AppInfo) {
+        adbClient.runCommandWithOutput("pm uninstall ${app.packageName} 2>&1") { output ->
+            if (output.contains("Success")) apps = apps.filter { it.packageName != app.packageName }
+            else error = output.trim().ifEmpty { "No response from device" }
+        }
+    }
+
+    toDisable?.let { app ->
+        AlertDialog(
+            onDismissRequest = { toDisable = null },
+            title = { Text("Disable app?") },
+            text = {
+                Text(app.packageName + if (app.isSystem)
+                    "\n\nThis is a system app. Disabling it can stop the device from working properly." else "")
+            },
+            confirmButton = {
+                TextButton(onClick = { setEnabled(app, false); toDisable = null }) {
+                    Text("Disable", color = AccentDanger)
+                }
+            },
+            dismissButton = { TextButton(onClick = { toDisable = null }) { Text("Cancel") } }
+        )
+    }
+
+    error?.let {
+        AlertDialog(
+            onDismissRequest = { error = null },
+            title = { Text("Could not change the app") },
+            text = { Text(it) },
+            confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }
+        )
+    }
+
     val filtered = apps.filter {
         val matchesSearch = it.packageName.contains(searchQuery, ignoreCase = true) ||
                 it.displayName.contains(searchQuery, ignoreCase = true)
         val matchesFilter = when (filterMode) {
             1    -> !it.isSystem
             2    -> it.isSystem
+            3    -> it.isDisabled
             else -> true
         }
         matchesSearch && matchesFilter
@@ -146,7 +192,7 @@ fun AppsScreen(adbClient: AdbClient, isConnected: Boolean) {
         // Filter chips
         if (apps.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("All", "User", "System").forEachIndexed { idx, label ->
+                listOf("All", "User", "System", "Disabled").forEachIndexed { idx, label ->
                     FilterChip(
                         selected = filterMode == idx,
                         onClick  = { filterMode = idx },
@@ -180,7 +226,9 @@ fun AppsScreen(adbClient: AdbClient, isConnected: Boolean) {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(filtered, key = { it.packageName }) { app ->
-                    AppItem(app, adbClient)
+                    AppItem(app, adbClient, onUninstall = { uninstall(app) }) {
+                        if (app.isDisabled) setEnabled(app, true) else toDisable = app
+                    }
                 }
             }
         }
@@ -190,8 +238,29 @@ fun AppsScreen(adbClient: AdbClient, isConnected: Boolean) {
 // ─── App item ─────────────────────────────────────────────────────────────────
 
 @Composable
-fun AppItem(app: AppInfo, adbClient: AdbClient) {
+fun AppItem(
+    app: AppInfo,
+    adbClient: AdbClient,
+    onUninstall: () -> Unit,
+    onToggleEnabled: () -> Unit
+) {
     var expanded = remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var confirmUninstall by remember { mutableStateOf(false) }
+    if (confirmUninstall) ConfirmDialog(
+        title = "Uninstall app?",
+        message = "${app.packageName}\n\nThe app and its data will be removed.",
+        confirmLabel = "Uninstall",
+        onConfirm = onUninstall,
+        onDismiss = { confirmUninstall = false }
+    )
+    if (confirmClear) ConfirmDialog(
+        title = "Clear app data?",
+        message = "${app.packageName}\n\nThis deletes its accounts, settings and files. It cannot be undone.",
+        confirmLabel = "Clear",
+        onConfirm = { adbClient.runShell("pm clear ${app.packageName}") },
+        onDismiss = { confirmClear = false }
+    )
     val iconColor = iconColorForPackage(app.packageName)
     val initials  = app.displayName.split(" ").take(2)
         .map { it.firstOrNull()?.uppercaseChar() ?: ' ' }.joinToString("")
@@ -223,6 +292,9 @@ fun AppItem(app: AppInfo, adbClient: AdbClient) {
                     Text(app.displayName, color = TextPrimary, fontWeight = FontWeight.Medium,
                         fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false))
+                    if (app.isDisabled) {
+                        Text("OFF", color = AccentWarn, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                     if (app.isSystem) {
                         Box(modifier = Modifier.clip(RoundedCornerShape(4.dp))
                             .background(AccentDim.copy(alpha = 0.15f))
@@ -241,7 +313,8 @@ fun AppItem(app: AppInfo, adbClient: AdbClient) {
 
         if (expanded.value) {
             Divider(color = Border, thickness = 1.dp)
-            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AppActionButton("Launch", Icons.Default.Launch, Accent) {
                     adbClient.runShell("monkey -p ${app.packageName} -c android.intent.category.LAUNCHER 1")
@@ -250,11 +323,17 @@ fun AppItem(app: AppInfo, adbClient: AdbClient) {
                     adbClient.runShell("am force-stop ${app.packageName}")
                 }
                 AppActionButton("Clear", Icons.Default.Delete, TextSecondary) {
-                    adbClient.runShell("pm clear ${app.packageName}")
+                    confirmClear = true
                 }
+                AppActionButton(
+                    if (app.isDisabled) "Enable" else "Disable",
+                    if (app.isDisabled) Icons.Default.CheckCircle else Icons.Default.Block,
+                    if (app.isDisabled) AccentSuccess else AccentWarn,
+                    onToggleEnabled
+                )
                 if (!app.isSystem) {
                     AppActionButton("Uninstall", Icons.Default.DeleteForever, AccentDanger) {
-                        adbClient.runShell("pm uninstall ${app.packageName}")
+                        confirmUninstall = true
                     }
                 }
             }

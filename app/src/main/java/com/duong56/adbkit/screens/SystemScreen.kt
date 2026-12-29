@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenLockRotation
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Screenshot
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duong56.adbkit.AdbClient
 import com.duong56.adbkit.components.AdbCard
+import com.duong56.adbkit.components.ConfirmDialog
 import com.duong56.adbkit.components.DisconnectedHint
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.ui.theme.Accent
@@ -95,6 +97,9 @@ fun SystemScreen(adbClient: AdbClient, isConnected: Boolean) {
     var brightness by remember { mutableStateOf(128f) }
     var mediaVolume by remember { mutableStateOf(8f) }
     var ringerVolume by remember { mutableStateOf(5f) }
+    var mediaMax by remember { mutableStateOf(15f) }
+    var ringerMax by remember { mutableStateOf(7f) }
+    var autoRotate by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
 
     // Guard: show disconnected state without crashing
@@ -107,6 +112,22 @@ fun SystemScreen(adbClient: AdbClient, isConnected: Boolean) {
             DisconnectedHint()
         }
         return
+    }
+
+    // Show the device's current values instead of fixed defaults
+    LaunchedEffect(Unit) {
+        adbClient.runCommandWithOutput("settings get system screen_brightness") { output ->
+            output.trim().toFloatOrNull()?.let { brightness = it.coerceIn(0f, 255f) }
+        }
+        adbClient.runCommandWithOutput("cmd media_session volume --stream 3 --get || media volume --stream 3 --get") { output ->
+            parseVolume(output)?.let { (value, max) -> mediaVolume = value; mediaMax = max }
+        }
+        adbClient.runCommandWithOutput("cmd media_session volume --stream 2 --get || media volume --stream 2 --get") { output ->
+            parseVolume(output)?.let { (value, max) -> ringerVolume = value; ringerMax = max }
+        }
+        adbClient.runCommandWithOutput("settings get system accelerometer_rotation") { output ->
+            autoRotate = output.trim() == "1"
+        }
     }
 
     Column(
@@ -155,7 +176,11 @@ fun SystemScreen(adbClient: AdbClient, isConnected: Boolean) {
             0 -> SystemControlsContent(adbClient, brightness, mediaVolume, ringerVolume,
                 onBrightness = { brightness = it },
                 onMedia = { mediaVolume = it },
-                onRinger = { ringerVolume = it }
+                onRinger = { ringerVolume = it },
+                mediaMax = mediaMax,
+                ringerMax = ringerMax,
+                autoRotate = autoRotate,
+                onAutoRotate = { autoRotate = it }
             )
             1 -> DeviceInfoContent(adbClient)
         }
@@ -170,8 +195,50 @@ fun SystemControlsContent(
     ringerVolume: Float,
     onBrightness: (Float) -> Unit,
     onMedia: (Float) -> Unit,
-    onRinger: (Float) -> Unit
+    onRinger: (Float) -> Unit,
+    mediaMax: Float,
+    ringerMax: Float,
+    autoRotate: Boolean,
+    onAutoRotate: (Boolean) -> Unit
 ) {
+    var confirmAirplane by remember { mutableStateOf(false) }
+    if (confirmAirplane) ConfirmDialog(
+        title = "Turn on airplane mode?",
+        message = "This can cut the connection, and you may have to turn it off on the device itself.",
+        confirmLabel = "Turn on",
+        onConfirm = {
+            // The first command is for newer Android, the rest for older versions
+            adbClient.runShell(
+                "cmd connectivity airplane-mode enable || " +
+                        "{ settings put global airplane_mode_on 1; am broadcast -a android.intent.action.AIRPLANE_MODE; }"
+            )
+        },
+        onDismiss = { confirmAirplane = false }
+    )
+
+    var confirmWifi by remember { mutableStateOf(false) }
+    if (confirmWifi) ConfirmDialog(
+        title = "Toggle Wi-Fi?",
+        message = "If Wi-Fi is on, this turns it off and disconnects you. You will have to turn it back on from the device.",
+        confirmLabel = "Toggle",
+        onConfirm = {
+            // wifi_on: 0 = off, 3 = off because of airplane mode
+            adbClient.runShell(
+                "case \$(settings get global wifi_on) in 0|3) svc wifi enable;; *) svc wifi disable;; esac"
+            )
+        },
+        onDismiss = { confirmWifi = false }
+    )
+
+    var confirmReboot by remember { mutableStateOf(false) }
+    if (confirmReboot) ConfirmDialog(
+        title = "Reboot device?",
+        message = "The connection will drop while the device restarts.",
+        confirmLabel = "Reboot",
+        onConfirm = { adbClient.runShell("reboot") },
+        onDismiss = { confirmReboot = false }
+    )
+
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -201,8 +268,14 @@ fun SystemControlsContent(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     ActionChip("Screen On", Icons.Default.LightMode, AccentSuccess, Modifier.weight(1f)) { adbClient.sendKey(224) }
                     ActionChip("Screen Off", Icons.Default.DarkMode, TextSecondary, Modifier.weight(1f)) { adbClient.sendKey(223) }
-                    ActionChip("Rotate", Icons.Default.ScreenRotation, Accent, Modifier.weight(1f)) {
-                        adbClient.runShell("settings put system accelerometer_rotation 1")
+                    ActionChip(
+                        if (autoRotate) "Rotate On" else "Rotate Off",
+                        if (autoRotate) Icons.Default.ScreenRotation else Icons.Default.ScreenLockRotation,
+                        if (autoRotate) Accent else TextSecondary,
+                        Modifier.weight(1f)
+                    ) {
+                        onAutoRotate(!autoRotate)
+                        adbClient.runShell("settings put system accelerometer_rotation ${if (autoRotate) 0 else 1}")
                     }
                 }
             }
@@ -211,10 +284,10 @@ fun SystemControlsContent(
         // Volume
         AdbCard(label = "VOLUME") {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                VolumeSlider("Media", Icons.Default.MusicNote, Accent, mediaVolume, 15f, onMedia) {
+                VolumeSlider("Media", Icons.Default.MusicNote, Accent, mediaVolume, mediaMax, onMedia) {
                     adbClient.setVolume(3, mediaVolume.toInt())
                 }
-                VolumeSlider("Ringer", Icons.Default.Notifications, AccentSuccess, ringerVolume, 7f, onRinger) {
+                VolumeSlider("Ringer", Icons.Default.Notifications, AccentSuccess, ringerVolume, ringerMax, onRinger) {
                     adbClient.setVolume(2, ringerVolume.toInt())
                 }
             }
@@ -233,10 +306,10 @@ fun SystemControlsContent(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionChip("Airplane Mode", Icons.Default.AirplanemodeActive, TextSecondary, Modifier.weight(1f)) {
-                        adbClient.runShell("settings put global airplane_mode_on 1; am broadcast -a android.intent.action.AIRPLANE_MODE")
+                        confirmAirplane = true
                     }
                     ActionChip("WiFi Toggle", Icons.Default.Wifi, AccentSuccess, Modifier.weight(1f)) {
-                        adbClient.runShell("svc wifi toggle")
+                        confirmWifi = true
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,6 +322,8 @@ fun SystemControlsContent(
                 }
             }
         }
+
+        PrivateDnsCard(adbClient)
 
         // Developer
         AdbCard(label = "DEVELOPER") {
@@ -266,7 +341,7 @@ fun SystemControlsContent(
                         adbClient.runShell("setprop debug.layout true; service call activity 1599295570")
                     }
                     ActionChip("Reboot", Icons.Default.RestartAlt, AccentDanger, Modifier.weight(1f)) {
-                        adbClient.runShell("reboot")
+                        confirmReboot = true
                     }
                 }
             }
@@ -356,6 +431,13 @@ fun DeviceInfoContent(adbClient: AdbClient) {
 
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/** Reads "volume is 8 in range [0..15]" as (8, 15). */
+private fun parseVolume(output: String): Pair<Float, Float>? {
+    val match = Regex("""volume is (\d+) in range \[\d+\.\.(\d+)]""").find(output) ?: return null
+    val (value, max) = match.destructured
+    return value.toFloat() to max.toFloat()
 }
 
 fun formatKb(raw: String): String {

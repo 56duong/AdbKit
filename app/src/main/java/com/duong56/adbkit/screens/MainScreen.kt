@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.duong56.adbkit.AdbClient
+import com.duong56.adbkit.components.clearFocusOnTap
 import com.duong56.adbkit.ui.theme.*
 
 sealed class Screen(val route: String, val label: String, val icon: ImageVector) {
@@ -114,6 +115,7 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
                 .fillMaxSize()
                 .padding(padding)
                 .background(Bg)
+                .clearFocusOnTap()
         ) {
             AnimatedContent(
                 targetState = currentScreen,

@@ -7,6 +7,7 @@ import com.duong56.adbkit.adblib.AdbBase64
 import com.duong56.adbkit.adblib.AdbConnection
 import com.duong56.adbkit.adblib.AdbCrypto
 import com.duong56.adbkit.adblib.AdbStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.File
 import java.net.InetSocketAddress
@@ -14,6 +15,7 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Timer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.schedule
@@ -132,12 +134,24 @@ class AdbClient {
         }
     }
 
+    /** Types text into the focused field. Not echoed to the console, as it may be a password. */
+    fun sendText(text: String, onDone: (String) -> Unit) {
+        // "input text" reads %s as a space, so a literal "%s" is sent in two parts
+        val command = text.split(Regex("(?<=%)(?=s)")).joinToString("; ") { part ->
+            val quoted = part.replace(" ", "%s").replace("'", "'\\''")
+            "input text '$quoted' 2>&1"
+        }
+        runCommandWithOutput(command) { onDone(it.trim()) }
+    }
+
     fun setBrightness(value: Int) {
         runCommand("settings put system screen_brightness $value")
     }
 
     fun setVolume(stream: Int, value: Int) {
-        runCommand("media volume --stream $stream --set $value")
+        val args = "volume --stream $stream --set $value"
+        // Newer Android has no "media" command; older versions may need it
+        runCommand("cmd media_session $args || media $args")
     }
 
     // ─── App listing ─────────────────────────────────────────────────────────
@@ -153,13 +167,25 @@ class AdbClient {
             runCommandWithOutput("pm list packages -s") { outs ->
                 outs.lines().filter { it.startsWith("package:") }
                     .forEach { system.add(it.removePrefix("package:").trim()) }
-                val apps = (thirdParty + system).map { pkg ->
-                    val name = pkg.split(".").lastOrNull()
-                        ?.replaceFirstChar { it.uppercase() } ?: pkg
-                    AppInfo(pkg, name, isSystem = pkg in system && pkg !in thirdParty)
-                }.distinctBy { it.packageName }.sortedBy { it.displayName }
-                callback(apps)
+                runCommandWithOutput("pm list packages -d") { outd ->
+                    val disabled = outd.lines().filter { it.startsWith("package:") }
+                        .map { it.removePrefix("package:").trim() }.toSet()
+                    val apps = (thirdParty + system).map { pkg ->
+                        val name = pkg.split(".").lastOrNull()
+                            ?.replaceFirstChar { it.uppercase() } ?: pkg
+                        AppInfo(pkg, name, isSystem = pkg in system && pkg !in thirdParty,
+                            isDisabled = pkg in disabled)
+                    }.distinctBy { it.packageName }.sortedBy { it.displayName }
+                    callback(apps)
+                }
             }
+        }
+    }
+
+    fun setAppEnabled(packageName: String, enabled: Boolean, onResult: (Boolean, String) -> Unit) {
+        val action = if (enabled) "enable" else "disable-user --user 0"
+        runCommandWithOutput("pm $action $packageName 2>&1") { output ->
+            onResult(output.contains("new state:"), output.trim().ifEmpty { "No response from device" })
         }
     }
 
@@ -211,10 +237,8 @@ class AdbClient {
             val tmpPath = "/data/local/tmp/install_tmp_${System.currentTimeMillis()}.apk"
             try {
                 onProgress("Checking download tools on device...")
-                var downloader = ""
-                runCommandWithOutput("which curl 2>/dev/null || which wget 2>/dev/null") { out ->
-                    downloader = out.trim().lines().firstOrNull { it.isNotBlank() } ?: ""
-                }
+                val downloader = exec("which curl 2>/dev/null || which wget 2>/dev/null")
+                    .lines().first()
                 if (downloader.isEmpty()) {
                     onProgress("No download tools found. Switching to ADB install…")
 
@@ -237,13 +261,10 @@ class AdbClient {
                 } else {
                     "wget -O '$tmpPath' '$url' 2>&1"
                 }
-                var downloadOutput = ""
-                runCommandWithOutput(downloadCmd) { out -> downloadOutput = out.trim() }
+                val downloadOutput = exec(downloadCmd)
 
-                var fileSize = 0L
-                runCommandWithOutput(
-                    "stat -c%s '$tmpPath' 2>/dev/null || wc -c < '$tmpPath' 2>/dev/null"
-                ) { out -> fileSize = out.trim().toLongOrNull() ?: 0L }
+                val fileSize = exec("stat -c%s '$tmpPath' 2>/dev/null || wc -c < '$tmpPath' 2>/dev/null")
+                    .toLongOrNull() ?: 0L
 
                 if (fileSize < 10_000) {
                     runCommandWithOutput("rm -f '$tmpPath'") {}
@@ -253,10 +274,7 @@ class AdbClient {
 
                 onProgress("Downloaded ${formatBytes(fileSize)}. Installing…")
 
-                var installOutput = ""
-                runCommandWithOutput("pm install -r -t '$tmpPath' 2>&1") { out ->
-                    installOutput = out.trim()
-                }
+                val installOutput = exec("pm install -r -t '$tmpPath' 2>&1")
                 runCommandWithOutput("rm -f '$tmpPath'") {}
 
                 val success = installOutput.contains("Success", ignoreCase = true)
@@ -292,79 +310,13 @@ class AdbClient {
     ) {
         Thread {
             val remoteTmp = "/data/local/tmp/push_install_${System.currentTimeMillis()}.apk"
-            var syncStream: AdbStream? = null
             try {
-                val conn = connection
-                    ?: return@Thread onResult(false, "Not connected")
-
-                // ── 1. Open the sync service ──────────────────────────────
-                onProgress(0, fileSize, "Opening sync channel…")
-                syncStream = conn.open("sync:")
-
-                // ── 2. Send SEND request ──────────────────────────────────
-                // Protocol: "SEND" + 4-byte LE length of the argument string
-                // Argument: "<remote_path>,<mode>"
-                val arg       = "$remoteTmp,33188"   // 33188 = 0100644 octal = regular file rw-r--r--
-                val argBytes  = arg.toByteArray(Charsets.UTF_8)
-                val sendHdr   = ByteBuffer.allocate(8 + argBytes.size)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .put("SEND".toByteArray())
-                    .putInt(argBytes.size)
-                    .put(argBytes)
-                syncStream.write(sendHdr.array())
-
-                // ── 3. Stream file data in DATA chunks (max 64 KB each) ───
-                val maxData = conn.getMaxData()
-                val chunkSize = minOf(maxData - 64, 4096)
-                val buf       = ByteArray(chunkSize)
-                var transferred = 0L
-                var read: Int
-
-                onProgress(0, fileSize, "Pushing ${formatBytes(fileSize)} to device…")
-
-                while (inputStream.read(buf).also { read = it } != -1) {
-                    // ADB sync DATA packet format:
-                    // [4 bytes: "DATA"] + [4 bytes: payload size (LE)] + [payload bytes]
-                    val packet = ByteBuffer.allocate(8 + read)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .put("DATA".toByteArray())
-                        .putInt(read)
-                        .put(buf, 0, read)
-
-                    syncStream.write(packet.array())
-
-                    transferred += read
-                    val pct = if (fileSize > 0) transferred * 100 / fileSize else -1
-                    onProgress(
-                        transferred, fileSize,
-                        "Pushing… ${formatBytes(transferred)} / ${if (fileSize > 0) formatBytes(fileSize) else "?"}" +
-                                if (pct >= 0) "  ($pct%)" else ""
-                    )
+                push(inputStream, remoteTmp) { transferred ->
+                    val pct = if (fileSize > 0) "  (${transferred * 100 / fileSize}%)" else ""
+                    val total = if (fileSize > 0) formatBytes(fileSize) else "?"
+                    onProgress(transferred, fileSize, "Pushing… ${formatBytes(transferred)} / $total$pct")
                 }
-
-                // ── 4. Send DONE with mtime (seconds since epoch) ─────────
-                val mtime = (System.currentTimeMillis() / 1000).toInt()
-                val doneMsg = ByteBuffer.allocate(8)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .put("DONE".toByteArray())
-                    .putInt(mtime)
-                syncStream.write(doneMsg.array())
-                val resp = syncStream.read()
-
-                // ── 5. Read OKAY / FAIL response ──────────────────────────
-                onProgress(transferred, fileSize, "Waiting for device confirmation…")
-                val respStr = String(resp, Charsets.UTF_8)
-                if (!respStr.startsWith("OKAY")) {
-                    val errMsg = if (resp.size > 8) String(resp, 8, resp.size - 8) else respStr
-                    try { syncStream?.close() } catch (_: Exception) {}
-                    syncStream = null
-                    runCommandWithOutput("rm -f '$remoteTmp'") {}
-                    onResult(false, "Push failed: $errMsg")
-                    return@Thread
-                }
-
-                try { syncStream?.close() } catch (_: Exception) {}
-                syncStream = null
+                val transferred = fileSize.coerceAtLeast(0)
 
                 // ── 6. Run pm install ─────────────────────────
                 onProgress(transferred, fileSize, "Push complete! Running pm install…")
@@ -380,7 +332,6 @@ class AdbClient {
                     )
                 }
             } catch (e: Exception) {
-                try { syncStream?.close() } catch (_: Exception) {}
                 runCommandWithOutput("rm -f '$remoteTmp'") {}
                 Log.e("ADB", "installApkFromStream error: ${e.message}")
                 onResult(false, "Error: ${e.message}")
@@ -388,6 +339,64 @@ class AdbClient {
                 try { inputStream.close() } catch (_: Exception) {}
             }
         }.start()
+    }
+
+    // ─── File transfer ────────────────────────────────────────────────────────
+
+    /** Copies a file to the connected device. [onResult] gets null on success, or the error. */
+    fun sendFile(
+        inputStream: InputStream,
+        remotePath: String,
+        onProgress: (Long) -> Unit,
+        onResult: (String?) -> Unit
+    ) {
+        Thread {
+            try {
+                inputStream.use { push(it, remotePath, onProgress) }
+                onResult(null)
+            } catch (e: Exception) {
+                Log.e("ADB", "sendFile error: ${e.message}")
+                onResult(e.message ?: "Transfer failed")
+            }
+        }.start()
+    }
+
+    /** Writes a file through the ADB sync protocol. Throws if it fails. */
+    private fun push(input: InputStream, remotePath: String, onSent: (Long) -> Unit) {
+        val conn = connection ?: throw IOException("Not connected")
+        val stream = conn.open("sync:")
+        fun packet(id: String, value: Int, payload: ByteArray = ByteArray(0), length: Int = payload.size) =
+            ByteBuffer.allocate(8 + length)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .put(id.toByteArray())
+                .putInt(value)
+                .put(payload, 0, length)
+                .array()
+        try {
+            // "<path>,<mode>", where 33188 is a regular file with rw-r--r--
+            val target = "$remotePath,33188".toByteArray(Charsets.UTF_8)
+            stream.write(packet("SEND", target.size, target))
+
+            val buffer = ByteArray(minOf(conn.getMaxData() - 64, 4096))
+            var sent = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                stream.write(packet("DATA", read, buffer, read))
+                sent += read
+                onSent(sent)
+            }
+
+            stream.write(packet("DONE", (System.currentTimeMillis() / 1000).toInt()))
+            val response = stream.read()
+            val text = String(response, Charsets.UTF_8)
+            if (!text.startsWith("OKAY")) {
+                val reason = if (response.size > 8) String(response, 8, response.size - 8) else text
+                throw IOException("Push failed: $reason")
+            }
+        } finally {
+            try { stream.close() } catch (_: Exception) {}
+        }
     }
 
     // ─── Generic output helpers ───────────────────────────────────────────────
@@ -429,6 +438,15 @@ class AdbClient {
         }.start()
     }
 
+    /** Runs a command and waits for its output. Never call this on the main thread. */
+    private fun exec(command: String): String {
+        val done = CountDownLatch(1)
+        var output = ""
+        runCommandWithOutput(command) { output = it; done.countDown() }
+        done.await()
+        return output.trim()
+    }
+
     fun formatBytes(bytes: Long): String = when {
         bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
         bytes >= 1_000     -> "%.0f KB".format(bytes / 1_000.0)
@@ -463,5 +481,6 @@ class AdbClient {
 data class AppInfo(
     val packageName: String,
     val displayName: String,
-    val isSystem: Boolean = false
+    val isSystem: Boolean = false,
+    val isDisabled: Boolean = false
 )

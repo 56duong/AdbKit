@@ -2,11 +2,15 @@ package com.duong56.adbkit.screens
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,7 +29,11 @@ import com.duong56.adbkit.*
 import com.duong56.adbkit.components.AdbCard
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.components.adbTextFieldColors
+import com.duong56.adbkit.components.clearFocusOnTap
 import com.duong56.adbkit.ui.theme.*
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 private const val PREFS_NAME = "adb_prefs"
 private const val PREF_IP = "last_ip"
@@ -59,6 +67,76 @@ fun RemoteScreen(
     var autoConnect by remember { mutableStateOf(prefs.getBoolean("auto_connect", false)) }
     var showAddLaunchDialog by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    var devices by remember { mutableStateOf(loadDevices(prefs)) }
+    var showSaveDevice by remember { mutableStateOf(false) }
+
+    // Kept here, not inside the card, so the picked file survives a reconnect
+    var pickedFile by remember { mutableStateOf<Uri?>(null) }
+    var pickedName by remember { mutableStateOf("") }
+    var pickedSize by remember { mutableStateOf(-1L) }
+    var fileStatus by remember { mutableStateOf("") }
+    var sendingFile by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val (name, size) = uriMeta(context, uri)
+            pickedFile = uri
+            pickedName = name.replace('/', '_')
+            pickedSize = size
+            fileStatus = ""
+        }
+    }
+
+    fun sendPickedFile() {
+        val uri = pickedFile ?: return
+        val name = pickedName
+        val size = pickedSize
+        val stream = try { context.contentResolver.openInputStream(uri) } catch (_: Exception) { null }
+        if (stream == null) {
+            fileStatus = "Could not open the file"
+            return
+        }
+        sendingFile = true
+        fileStatus = "Sending..."
+        adbClient.sendFile(
+            inputStream = stream,
+            remotePath = "/sdcard/Download/$name",
+            onProgress = { sent ->
+                val total = if (size > 0) " / ${adbClient.formatBytes(size)}" else ""
+                fileStatus = "Sending... ${adbClient.formatBytes(sent)}$total"
+            },
+            onResult = { error ->
+                sendingFile = false
+                fileStatus = error ?: "Saved to Download/$name"
+            }
+        )
+    }
+
+    fun connectTo(host: String) {
+        focusManager.clearFocus()
+        if (isConnected) {
+            adbClient.disconnect()
+            onConnectionChange(false, "Connecting...")
+        }
+        ip = host
+        onConnectingChange(true)
+        onUserDisconnectedChange(false)
+        adbClient.connect(context, host) { success, msg ->
+            onConnectingChange(false)
+            onConnectionChange(success, msg)
+        }
+    }
+
+    if (showSaveDevice) {
+        SaveDeviceDialog(
+            initialName = devices.firstOrNull { it.ip == ip.trim() }?.name ?: "",
+            onDismiss = { showSaveDevice = false },
+            onSave = { name ->
+                devices = devices.filter { it.ip != ip.trim() } + SavedDevice(name, ip.trim())
+                saveDevices(prefs, devices)
+                showSaveDevice = false
+            }
+        )
+    }
 
     // Save IP whenever it changes
     LaunchedEffect(ip) {
@@ -107,8 +185,34 @@ fun RemoteScreen(
                     leadingIcon = { Icon(Icons.Default.Wifi, null, tint = AccentDim) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    colors = adbTextFieldColors()
+                    colors = adbTextFieldColors(),
+                    trailingIcon = {
+                        IconButton(onClick = { showSaveDevice = true }, enabled = ip.isNotBlank()) {
+                            Icon(Icons.Default.BookmarkAdd, "Save device", tint = Accent)
+                        }
+                    }
                 )
+
+                devices.forEach { device ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { connectTo(device.ip) },
+                            enabled = !isConnecting,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Border),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                        ) {
+                            Text("${device.name}  ·  ${device.ip}", fontSize = 12.sp)
+                        }
+                        IconButton(onClick = {
+                            devices = devices - device
+                            saveDevices(prefs, devices)
+                        }) {
+                            Icon(Icons.Default.Close, "Remove", tint = AccentDanger, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -128,14 +232,7 @@ fun RemoteScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = {
-                            onConnectingChange(true)
-                            onUserDisconnectedChange(false)
-                            adbClient.connect(context, ip) { success, msg ->
-                                onConnectingChange(false)
-                                onConnectionChange(success, msg)
-                            }
-                        },
+                        onClick = { connectTo(ip.trim()) },
                         enabled = !isConnected && !isConnecting,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
@@ -189,6 +286,23 @@ fun RemoteScreen(
                         SystemKeyButton(Icons.Default.Menu, "Recents", 187, adbClient, Modifier.weight(1f))
                         SystemKeyButton(Icons.Default.PowerSettingsNew, "Power", 26, adbClient, Modifier.weight(1f))
                     }
+                }
+
+                AdbCard(label = "SEND TEXT") {
+                    SendText(adbClient)
+                }
+
+                AdbCard(label = "SEND FILE") {
+                    if (pickedFile != null) Text(pickedName, color = TextPrimary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RemoteKey(Icons.Default.FolderOpen, "Choose", Accent, Modifier.weight(1f)) {
+                            if (!sendingFile) filePicker.launch("*/*")
+                        }
+                        RemoteKey(Icons.Default.UploadFile, "Send", AccentSuccess, Modifier.weight(1f)) {
+                            if (!sendingFile) sendPickedFile()
+                        }
+                    }
+                    if (fileStatus.isNotEmpty()) Text(fileStatus, color = TextSecondary, fontSize = 11.sp)
                 }
 
                 // Media control
@@ -299,7 +413,10 @@ fun AddQuickLaunchDialog(
         tonalElevation = 0.dp,
         title = { Text("Add Quick Launch", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.clearFocusOnTap(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -379,6 +496,82 @@ fun loadQuickLaunches(prefs: SharedPreferences): List<QuickLaunchEntry> {
 fun saveQuickLaunches(prefs: SharedPreferences, list: List<QuickLaunchEntry>) {
     val raw = list.joinToString("\n") { "${it.label}|${it.packageOrCommand}|${if (it.isCommand) "1" else "0"}" }
     prefs.edit().putString(PREF_QUICK_LAUNCHES, raw).apply()
+}
+
+data class SavedDevice(val name: String, val ip: String)
+
+private fun loadDevices(prefs: SharedPreferences): List<SavedDevice> = try {
+    val array = JSONArray(prefs.getString("saved_devices", "[]"))
+    List(array.length()) { i ->
+        array.getJSONObject(i).let { SavedDevice(it.getString("name"), it.getString("ip")) }
+    }
+} catch (_: JSONException) {
+    emptyList()
+}
+
+private fun saveDevices(prefs: SharedPreferences, devices: List<SavedDevice>) {
+    val array = JSONArray()
+    devices.forEach { array.put(JSONObject().put("name", it.name).put("ip", it.ip)) }
+    prefs.edit().putString("saved_devices", array.toString()).apply()
+}
+
+@Composable
+private fun SaveDeviceDialog(initialName: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgCard,
+        title = { Text("Save device", color = TextPrimary) },
+        text = {
+            Column(modifier = Modifier.clearFocusOnTap().fillMaxWidth()) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text("e.g. Living room TV") },
+                    singleLine = true,
+                    colors = adbTextFieldColors()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim()) }, enabled = name.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun SendText(adbClient: AdbClient) {
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    // "input text" only handles printable ASCII
+    val supported = text.all { it.code in 32..126 }
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; error = "" },
+        label = { Text("Text to type on the device") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrect = false),
+        modifier = Modifier.fillMaxWidth(),
+        colors = adbTextFieldColors()
+    )
+    if (!supported) {
+        Text("Only unaccented English letters, numbers and symbols can be sent.", color = AccentWarn, fontSize = 11.sp)
+    } else if (error.isNotEmpty()) {
+        Text(error, color = AccentDanger, fontSize = 11.sp)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        RemoteKey(Icons.Default.Send, "Send", Accent, Modifier.weight(1f)) {
+            if (text.isNotEmpty() && supported) {
+                adbClient.sendText(text) { error = it }
+                text = ""
+            }
+        }
+        RemoteKey(Icons.Default.Backspace, "Delete", AccentWarn, Modifier.weight(1f)) { adbClient.sendKey(67) }
+        RemoteKey(Icons.Default.KeyboardReturn, "Enter", AccentSuccess, Modifier.weight(1f)) { adbClient.sendKey(66) }
+    }
 }
 
 @Composable
