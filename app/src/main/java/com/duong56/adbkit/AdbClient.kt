@@ -30,6 +30,21 @@ class AdbClient {
         outputListener = listener
     }
 
+    /**
+     * Splits "host" or "host:port" (IPv6 with a port: "[::1]:5555").
+     * The port defaults to 5555.
+     */
+    private fun parseAddress(address: String): Pair<String, Int> {
+        val text = address.trim()
+        val match = Regex("""^\[(.+)\](?::(.*))?$|^([^:]*):([^:]*)$""").find(text)
+            ?: return text to 5555 // no port, or a bare IPv6 address
+        val (v6Host, v6Port, host, port) = match.destructured
+        val portText = if (v6Host.isNotEmpty()) v6Port else port
+        val number = if (portText.isEmpty()) 5555 else portText.toIntOrNull()
+        require(number != null && number in 1..65535) { "Invalid port: $portText" }
+        return v6Host.ifEmpty { host }.trim() to number
+    }
+
     fun connect(context: Context, host: String, onResult: (Boolean, String) -> Unit) {
         Thread {
             val socket = Socket()
@@ -45,7 +60,8 @@ class AdbClient {
                     c
                 }
 
-                socket.connect(InetSocketAddress(host, 5555), 5_000)
+                val (address, port) = parseAddress(host)
+                socket.connect(InetSocketAddress(address, port), 5_000)
                 val conn = AdbConnection.create(socket, crypto)
                 connection = conn
 

@@ -180,8 +180,8 @@ fun RemoteScreen(
                 OutlinedTextField(
                     value = ip,
                     onValueChange = { ip = it },
-                    label = { Text("Device IP Address") },
-                    placeholder = { Text("192.168.x.x") },
+                    label = { Text("Device IP Address (:port optional)") },
+                    placeholder = { Text("192.168.x.x:5555") },
                     leadingIcon = { Icon(Icons.Default.Wifi, null, tint = AccentDim) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
