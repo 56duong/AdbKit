@@ -264,6 +264,34 @@ fun AboutScreen() {
             Icon(Icons.Default.ChevronRight, null, tint = TextDim, modifier = Modifier.size(18.dp))
         }
 
+        // Privacy Policy button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(BgCard)
+                .border(1.dp, Border, RoundedCornerShape(10.dp))
+                .clickable {
+                    uriHandler.openUri("https://github.com/56duong/privacy-policy/blob/main/ADBKIT_PRIVACY_POLICY.md")
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.PrivacyTip, null, tint = Accent, modifier = Modifier.size(18.dp))
+                Text(
+                    "Privacy Policy",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Icon(Icons.Default.OpenInNew, null, tint = TextDim, modifier = Modifier.size(18.dp))
+        }
+
         // Footer
         Box(
             modifier = Modifier.fillMaxWidth(),
