@@ -57,7 +57,7 @@ ADB over port 5555 is not encrypted. Use it only on networks you trust, and turn
 
 ## Privacy
 
-AdbKit has no accounts, ads or analytics, and sends no data to the developer. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md).
+AdbKit has no accounts, ads or analytics, and sends no data to the developer. See the [Privacy Policy](https://github.com/56duong/privacy-policy/blob/main/ADBKIT_PRIVACY_POLICY.md).
 
 ## Credits
 
