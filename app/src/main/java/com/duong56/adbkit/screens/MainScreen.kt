@@ -1,7 +1,9 @@
 package com.duong56.adbkit.screens
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
@@ -35,7 +37,6 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Remote) }
     var isConnected by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("Not connected") }
-    var consoleLog by remember { mutableStateOf("") }
     val console = remember { ConsoleState() }
     LaunchedEffect(console) {
         while (true) { console.flush(); delay(200) }
@@ -68,13 +69,27 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Notice a lost connection, e.g. the device rebooted or left Wi-Fi
+    LaunchedEffect(isConnected) {
+        var failures = 0
+        while (isConnected) {
+            delay(5000)
+            val alive = withContext(Dispatchers.IO) { adbClient.isAlive() }
+            failures = if (alive) 0 else failures + 1
+            // Two misses in a row, so one slow reply doesn't disconnect
+            if (failures == 2) {
+                withContext(Dispatchers.IO) { adbClient.disconnect() }
+                isConnected = false
+                statusMessage = "Connection lost"
+            }
+        }
+    }
+
     val screens = listOf(Screen.Remote, Screen.System, Screen.Console, Screen.Apps, Screen.About)
 
     // Collect ADB output
     LaunchedEffect(Unit) {
-        adbClient.setOutputListener { output ->
-            consoleLog = (consoleLog + output).takeLast(20000)
-        }
+        adbClient.setOutputListener(console::appendShell)
     }
 
     Scaffold(
@@ -144,9 +159,7 @@ fun MainScreen(adbClient: AdbClient, context: Context) {
                     Screen.Console -> ConsoleScreen(
                         adbClient = adbClient,
                         isConnected = isConnected,
-                        log = consoleLog,
-                        state = console,
-                        onClear = { consoleLog = "" }
+                        state = console
                     )
                     Screen.Apps -> AppsScreen(
                         adbClient = adbClient,

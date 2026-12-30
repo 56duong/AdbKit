@@ -2,6 +2,7 @@ package com.duong56.adbkit.screens
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.*
 import com.duong56.adbkit.*
 import com.duong56.adbkit.components.ConfirmDialog
 import com.duong56.adbkit.components.DisconnectedHint
+import com.duong56.adbkit.components.InputTextStyle
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.ui.theme.*
 
@@ -176,12 +178,12 @@ fun AppsScreen(adbClient: AdbClient, isConnected: Boolean) {
                     BasicTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                        textStyle = InputTextStyle.copy(color = TextPrimary),
                         cursorBrush = SolidColor(Accent),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
-                            if (searchQuery.isEmpty()) Text("Search…", color = TextDim, fontSize = 13.sp)
+                            if (searchQuery.isEmpty()) Text("Search…", color = TextDim, fontSize = InputTextStyle.fontSize)
                             inner()
                         }
                     )
@@ -262,6 +264,16 @@ fun AppItem(
         onDismiss = { confirmClear = false }
     )
     val iconColor = iconColorForPackage(app.packageName)
+    val context = LocalContext.current
+
+    fun addToQuickLaunch() {
+        val prefs = context.getSharedPreferences("adb_prefs", android.content.Context.MODE_PRIVATE)
+        val list = loadQuickLaunches(prefs)
+        val exists = list.any { !it.isCommand && it.packageOrCommand == app.packageName }
+        if (!exists) saveQuickLaunches(prefs, list + QuickLaunchEntry(app.displayName, app.packageName))
+        val message = if (exists) "Already in Quick Launch" else "Added to Quick Launch"
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
     val initials  = app.displayName.split(" ").take(2)
         .map { it.firstOrNull()?.uppercaseChar() ?: ' ' }.joinToString("")
 
@@ -319,6 +331,7 @@ fun AppItem(
                 AppActionButton("Launch", Icons.Default.Launch, Accent) {
                     adbClient.runShell("monkey -p ${app.packageName} -c android.intent.category.LAUNCHER 1")
                 }
+                AppActionButton("Quick Launch", Icons.Default.Add, Accent) { addToQuickLaunch() }
                 AppActionButton("Stop", Icons.Default.Stop, AccentWarn) {
                     adbClient.runShell("am force-stop ${app.packageName}")
                 }
@@ -535,14 +548,13 @@ fun InstallApkCard(adbClient: AdbClient) {
                             BasicTextField(
                                 value = url,
                                 onValueChange = { url = it; if (state != InstallState.RUNNING) resetState() },
-                                textStyle = TextStyle(color = TextPrimary, fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace),
+                                textStyle = InputTextStyle.copy(color = TextPrimary),
                                 cursorBrush = SolidColor(Accent),
                                 singleLine  = true,
                                 modifier    = Modifier.weight(1f),
                                 decorationBox = { inner ->
                                     if (url.isEmpty()) Text("https://example.com/app.apk",
-                                        color = TextDim, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                        color = TextDim, fontSize = InputTextStyle.fontSize)
                                     inner()
                                 }
                             )

@@ -1,22 +1,39 @@
 # Privacy Policy
 
-Last updated: June 21, 2026
+Last updated: December 30, 2026
 
 ## Introduction
 
-AdbKit respects your privacy and is committed to protecting user data.
+AdbKit respects your privacy. This policy explains what the app stores and where data goes when you use it.
 
 ## Data Collection
 
-AdbKit does not collect, store, transmit, or share any personal information.
+AdbKit does not collect personal information for the developer. It has no user registration or accounts, and no data is sent to developer-controlled servers.
 
-The application does not require user registration and does not maintain user accounts.
+## Data Stored on Your Device
+
+To work, AdbKit saves the following on the phone running the app:
+
+* The ADB key pair used to identify the app to your target devices
+* The last IP address used and your saved device names and addresses
+* Your Quick Launch buttons
+* Your auto-connect setting
+
+Console output, shell history and logs are held in memory only and are lost when the app closes.
+
+This data is removed when you clear the app's data or uninstall it. The app is excluded from Android backup.
 
 ## Device Communication
 
-AdbKit connects directly to Android devices using Android Debug Bridge (ADB) over a local network.
+AdbKit connects directly to the Android devices you choose using Android Debug Bridge (ADB), normally over your local network. Commands, typed text and files you select are sent to that device. Information such as device details, app lists and logs is read from it to show in the app.
 
-Commands are executed only when initiated by the user. No device information, command output, or usage data is transmitted to external servers.
+The app also runs some read-only commands automatically, for example to check that the connection is still active.
+
+ADB over TCP is not encrypted. Use it only on networks you trust.
+
+## Downloads and External Links
+
+When you install an APK from a URL, the target device downloads it from that address. If the target has no download tool, the phone running AdbKit downloads it instead. Links to GitHub or email open in other apps. Those services have their own privacy policies.
 
 ## Analytics and Advertising
 
@@ -29,20 +46,16 @@ AdbKit does not use:
 
 ## Data Sharing
 
-AdbKit does not sell, share, rent, or disclose user data to third parties.
+AdbKit does not sell, share, rent or disclose your data to third parties.
 
 ## Permissions
 
-Permissions requested by AdbKit are used solely to provide core application functionality related to Android device management and ADB communication.
-
-## Data Security
-
-All communication performed by AdbKit occurs directly between the user's devices. No user data is stored on developer-controlled servers.
+Permissions requested by AdbKit are used only to provide its device management and ADB communication features. Files are accessed only when you pick them.
 
 ## Changes to This Privacy Policy
 
-This Privacy Policy may be updated from time to time. Any changes will be posted in this repository and become effective immediately upon publication.
+This policy may be updated from time to time. Changes will be posted in this repository and take effect upon publication.
 
 ## Contact
 
-If you have questions regarding this Privacy Policy, please contact the developer through the contact information provided on the Google Play listing.
+If you have questions about this policy, please contact the developer through the contact information on the Google Play listing.

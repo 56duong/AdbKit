@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import com.duong56.adbkit.*
 import com.duong56.adbkit.components.AdbCard
+import com.duong56.adbkit.components.InputTextStyle
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.components.adbTextFieldColors
 import com.duong56.adbkit.components.clearFocusOnTap
@@ -178,10 +179,11 @@ fun RemoteScreen(
                 }
 
                 OutlinedTextField(
+                    textStyle = InputTextStyle,
                     value = ip,
                     onValueChange = { ip = it },
-                    label = { Text("Device IP Address (:port optional)") },
-                    placeholder = { Text("192.168.x.x:5555") },
+                    label = { Text("Device IP (:port optional)", fontSize = InputTextStyle.fontSize) },
+                    placeholder = { Text("192.168.x.x:5555", fontSize = InputTextStyle.fontSize) },
                     leadingIcon = { Icon(Icons.Default.Wifi, null, tint = AccentDim) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -418,10 +420,11 @@ fun AddQuickLaunchDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
+                    textStyle = InputTextStyle,
                     value = label,
                     onValueChange = { label = it },
-                    label = { Text("Button Label") },
-                    placeholder = { Text("e.g. Netflix") },
+                    label = { Text("Button Label", fontSize = InputTextStyle.fontSize) },
+                    placeholder = { Text("e.g. Netflix", fontSize = InputTextStyle.fontSize) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = adbTextFieldColors()
@@ -450,14 +453,14 @@ fun AddQuickLaunchDialog(
                 }
 
                 OutlinedTextField(
+                    textStyle = InputTextStyle,
                     value = value,
                     onValueChange = { value = it },
-                    label = { Text(if (isCommand) "Shell Command" else "Package Name") },
-                    placeholder = { Text(if (isCommand) "am start -a android.settings.SETTINGS" else "com.example.app") },
+                    label = { Text(if (isCommand) "Shell Command" else "Package Name", fontSize = InputTextStyle.fontSize) },
+                    placeholder = { Text(if (isCommand) "am start -a android.settings.SETTINGS" else "com.example.app", fontSize = InputTextStyle.fontSize) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = adbTextFieldColors(),
-                    textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    colors = adbTextFieldColors()
                 )
             }
         },
@@ -525,10 +528,11 @@ private fun SaveDeviceDialog(initialName: String, onDismiss: () -> Unit, onSave:
         text = {
             Column(modifier = Modifier.clearFocusOnTap().fillMaxWidth()) {
                 OutlinedTextField(
+                    textStyle = InputTextStyle,
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
-                    placeholder = { Text("e.g. Living room TV") },
+                    label = { Text("Name", fontSize = InputTextStyle.fontSize) },
+                    placeholder = { Text("e.g. Living room TV", fontSize = InputTextStyle.fontSize) },
                     singleLine = true,
                     colors = adbTextFieldColors()
                 )
@@ -549,9 +553,10 @@ private fun SendText(adbClient: AdbClient) {
     val supported = text.all { it.code in 32..126 }
 
     OutlinedTextField(
+        textStyle = InputTextStyle,
         value = text,
         onValueChange = { text = it; error = "" },
-        label = { Text("Text to type on the device") },
+        label = { Text("Text to type on the device", fontSize = InputTextStyle.fontSize) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrect = false),
         modifier = Modifier.fillMaxWidth(),

@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,9 @@ import com.duong56.adbkit.ui.theme.Border
 import com.duong56.adbkit.ui.theme.TextDim
 import com.duong56.adbkit.ui.theme.TextPrimary
 import com.duong56.adbkit.ui.theme.TextSecondary
+
+/** Shared by every input, including its label and hint. */
+val InputTextStyle = TextStyle(fontSize = 14.sp)
 
 @Composable
 fun ScreenHeader(title: String) {

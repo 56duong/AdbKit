@@ -16,6 +16,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Timer
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.schedule
@@ -481,6 +482,14 @@ class AdbClient {
         } catch (e: Exception) {
             Log.e("ADB", "Disconnect error: ${e.message}")
         }
+    }
+
+    /** Asks the device to reply. Waits up to 5 seconds, so never call this on the main thread. */
+    fun isAlive(): Boolean {
+        val done = CountDownLatch(1)
+        var reply = ""
+        runCommandWithOutput("echo ok") { reply = it; done.countDown() }
+        return done.await(5, TimeUnit.SECONDS) && reply.trim() == "ok"
     }
 
     fun isConnected() = connection != null && shell != null && !shell!!.isClosed

@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import com.duong56.adbkit.*
 import com.duong56.adbkit.components.DisconnectedHint
+import com.duong56.adbkit.components.InputTextStyle
+import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.ui.theme.*
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
@@ -55,6 +57,12 @@ class ConsoleState {
     var version by mutableStateOf(0)
         private set
 
+    /** Shell output, one entry per line. The last entry may still be incomplete. */
+    val shell = mutableStateListOf<String>()
+    var shellVersion by mutableStateOf(0)
+        private set
+    private val shellPending = ConcurrentLinkedQueue<String>()
+
     private val pending = ConcurrentLinkedQueue<String>()
     private var stopStream: (() -> Unit)? = null
     private var session = 0
@@ -74,6 +82,28 @@ class ConsoleState {
                 }
             }
         )
+    }
+
+    /** Safe to call from any thread. */
+    fun appendShell(output: String) {
+        shellPending.add(output)
+    }
+
+    fun clearShell() {
+        shellPending.clear()
+        shell.clear()
+        shellVersion++
+    }
+
+    private fun flushShell() {
+        if (shellPending.isEmpty()) return
+        val text = generateSequence { shellPending.poll() }.joinToString("")
+        val parts = text.split('\n').map { it.trimEnd('\r') }
+        // Continue the last line, as output can arrive split in the middle of a line
+        val first = (shell.removeLastOrNull() ?: "") + parts.first()
+        shell.addAll(listOf(first) + parts.drop(1))
+        if (shell.size > MAX_SHELL_LINES) shell.removeRange(0, shell.size - MAX_SHELL_LINES)
+        shellVersion++
     }
 
     fun refreshPackages(adbClient: AdbClient) {
@@ -100,6 +130,7 @@ class ConsoleState {
 
     /** Moves new lines to the screen in one batch. */
     fun flush() {
+        flushShell()
         val found = latestPackages.getAndSet(null)
         // Old entries are kept so logs from a closed app can still be filtered
         val changed = found != null && found.count { packages.put(it.key, it.value) != it.value } > 0
@@ -111,6 +142,7 @@ class ConsoleState {
     }
 }
 
+private const val MAX_SHELL_LINES = 10_000
 private const val LEVELS = "VDIWE"
 private val levelNames = listOf("Verbose", "Debug", "Info", "Warn", "Error")
 
@@ -130,12 +162,16 @@ private val quickCommands = listOf(
 fun ConsoleScreen(
     adbClient: AdbClient,
     isConnected: Boolean,
-    log: String,
-    state: ConsoleState,
-    onClear: () -> Unit
+    state: ConsoleState
 ) {
     if (!isConnected) {
-        Column(Modifier.fillMaxSize().background(Bg).padding(16.dp)) { DisconnectedHint() }
+        Column(
+            modifier = Modifier.fillMaxSize().background(Bg).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ScreenHeader(title = "Console")
+            DisconnectedHint()
+        }
         return
     }
 
@@ -148,11 +184,11 @@ fun ConsoleScreen(
             Toggle("Logcat", state.logcatMode) { state.logcatMode = true }
             Spacer(Modifier.weight(1f))
             Toggle("Wrap", state.wrap) { state.wrap = !state.wrap }
-            IconButton(onClick = { if (state.logcatMode) state.clear() else onClear() }) {
+            IconButton(onClick = { if (state.logcatMode) state.clear() else state.clearShell() }) {
                 Icon(Icons.Default.DeleteSweep, "Clear", tint = TextSecondary)
             }
         }
-        if (state.logcatMode) LogcatPane(adbClient, state) else ShellPane(adbClient, log, state)
+        if (state.logcatMode) LogcatPane(adbClient, state) else ShellPane(adbClient, state)
     }
 }
 
@@ -180,34 +216,47 @@ private fun Modifier.panel() = this
 private val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
 
 @Composable
-private fun ColumnScope.ShellPane(adbClient: AdbClient, log: String, state: ConsoleState) {
+private fun ColumnScope.ShellPane(adbClient: AdbClient, state: ConsoleState) {
     var command by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
-    val vertical = rememberScrollState()
+    var follow by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
     val horizontal = rememberScrollState()
 
     fun run(cmd: String) {
         if (cmd.isBlank()) return
         state.history.remove(cmd)
         state.history.add(0, cmd)
+        follow = true
         adbClient.runCommand(cmd)
         command = ""
     }
 
-    LaunchedEffect(log) { vertical.animateScrollTo(vertical.maxValue) }
+    // Scrolling up pauses auto-scroll; returning to the bottom resumes it
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress) follow = !listState.canScrollForward
+    }
+    LaunchedEffect(state.shellVersion) {
+        if (follow && state.shell.isNotEmpty()) listState.scrollToItem(state.shell.lastIndex)
+    }
 
-    Box(Modifier.weight(1f).panel()) {
-        Text(
-            log.ifEmpty { "Run a command to see its output here." },
-            style = mono,
-            color = if (log.isEmpty()) TextDim else AccentSuccess,
-            softWrap = state.wrap,
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(vertical)
-                .then(if (state.wrap) Modifier else Modifier.horizontalScroll(horizontal))
+    Box(
+        Modifier.weight(1f).panel()
+            .then(if (state.wrap) Modifier else Modifier.horizontalScroll(horizontal))
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = (if (state.wrap) Modifier.fillMaxWidth() else Modifier.width(1400.dp))
+                .fillMaxHeight()
                 .padding(8.dp)
-        )
+        ) {
+            if (state.shell.isEmpty()) {
+                item { Text("Run a command to see its output here.", style = mono, color = TextDim) }
+            }
+            items(state.shell.size) { index ->
+                Text(state.shell[index], style = mono, color = AccentSuccess, softWrap = state.wrap)
+            }
+        }
     }
 
     Row(
@@ -369,13 +418,13 @@ private fun Input(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f),
-            textStyle = mono.copy(color = TextPrimary, fontSize = 13.sp),
+            textStyle = InputTextStyle.copy(color = TextPrimary),
             cursorBrush = SolidColor(Accent),
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrect = false),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
             decorationBox = { inner ->
-                if (value.isEmpty()) Text(hint, style = mono, color = TextDim)
+                if (value.isEmpty()) Text(hint, style = InputTextStyle, color = TextDim)
                 inner()
             }
         )

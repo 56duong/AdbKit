@@ -23,6 +23,21 @@ import com.duong56.adbkit.components.AdbCard
 import com.duong56.adbkit.components.ScreenHeader
 import com.duong56.adbkit.ui.theme.*
 
+private val ADBLIB_LICENSE = """
+Copyright (c) 2013, Cameron Gutman
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+Neither the name of the {organization} nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+""".trim()
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen() {
@@ -81,19 +96,13 @@ fun AboutScreen() {
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                "Apache 2.0",
+                                "BSD-3-Clause",
                                 color = Accent,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace
                             )
                         }
                     }
-                    Text(
-                        "Copyright © Cameron Gutman",
-                        color = TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
                     Text(
                         "ADB protocol implementation used for wireless device communication.",
                         color = TextDim,
@@ -102,19 +111,24 @@ fun AboutScreen() {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { uriHandler.openUri("https://github.com/cgutman/RemoteAdbShell") }
+                            .clickable { uriHandler.openUri("https://github.com/cgutman/AdbLib") }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "github.com/cgutman/RemoteAdbShell",
+                            "github.com/cgutman/AdbLib",
                             color = Accent,
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace
                         )
                         Icon(Icons.Default.OpenInNew, null, tint = AccentDim, modifier = Modifier.size(10.dp))
                     }
+                    Text(
+                        ADBLIB_LICENSE,
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))

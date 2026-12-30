@@ -9,12 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.*
 import com.duong56.adbkit.AdbClient
 import com.duong56.adbkit.components.AdbCard
+import com.duong56.adbkit.components.InputTextStyle
 import com.duong56.adbkit.components.adbTextFieldColors
 import com.duong56.adbkit.ui.theme.*
 
 private val hostnamePattern = Regex("""^([A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,63}$""")
 private const val READ_DNS = "getprop ro.build.version.sdk; " +
-    "settings get global private_dns_mode; settings get global private_dns_specifier"
+        "settings get global private_dns_mode; settings get global private_dns_specifier"
 
 @Composable
 fun PrivateDnsCard(adbClient: AdbClient) {
@@ -68,8 +69,9 @@ fun PrivateDnsCard(adbClient: AdbClient) {
         OutlinedTextField(
             value = hostname,
             onValueChange = { hostname = it },
-            label = { Text("Hostname") },
-            placeholder = { Text("dns.google", color = TextDim) },
+            textStyle = InputTextStyle,
+            label = { Text("Hostname", fontSize = InputTextStyle.fontSize) },
+            placeholder = { Text("dns.google", color = TextDim, fontSize = InputTextStyle.fontSize) },
             singleLine = true,
             colors = adbTextFieldColors(),
             modifier = Modifier.fillMaxWidth()
