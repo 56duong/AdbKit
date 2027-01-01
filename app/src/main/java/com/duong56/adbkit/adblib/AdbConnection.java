@@ -8,7 +8,9 @@ import java.io.OutputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.ConnectException;
 import java.net.Socket;
-import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * This class represents an ADB connection.
@@ -24,7 +26,7 @@ public class AdbConnection implements Closeable {
     /** The last allocated local stream ID. The ID
      * chosen for the next stream will be this value + 1.
      */
-    private int lastLocalId;
+    private final AtomicInteger lastLocalId = new AtomicInteger();
 
     /**
      * The input stream that this class uses to read from
@@ -72,15 +74,14 @@ public class AdbConnection implements Closeable {
     /**
      * A hash map of our open streams indexed by local ID.
      **/
-    private HashMap<Integer, AdbStream> openStreams;
+    private Map<Integer, AdbStream> openStreams;
 
     /**
      * Internal constructor to initialize some internal state
      */
     private AdbConnection()
     {
-        openStreams = new HashMap<Integer, AdbStream>();
-        lastLocalId = 0;
+        openStreams = new ConcurrentHashMap<Integer, AdbStream>();
         connectionThread = createConnectionThread();
     }
 
@@ -150,9 +151,10 @@ public class AdbConnection implements Closeable {
                                         /* We're ready for writes */
                                         waitingStream.updateRemoteId(msg.arg0);
                                         waitingStream.readyForWrite();
+                                        waitingStream.opened = true;
 
                                         /* Unwait an open/write */
-                                        waitingStream.notify();
+                                        waitingStream.notifyAll();
                                     }
                                     else if (msg.command == AdbProtocol.CMD_WRTE)
                                     {
@@ -196,8 +198,10 @@ public class AdbConnection implements Closeable {
                                     }
 
                                     /* Write the AUTH reply */
-                                    conn.outputStream.write(packet);
-                                    conn.outputStream.flush();
+                                    synchronized (conn.outputStream) {
+                                        conn.outputStream.write(packet);
+                                        conn.outputStream.flush();
+                                    }
                                 }
                                 break;
 
@@ -217,6 +221,7 @@ public class AdbConnection implements Closeable {
                                 break;
                         }
                     } catch (Exception e) {
+                        android.util.Log.e("ADB", "Reader thread stopped", e);
                         /* The cleanup is taken care of by a combination of this thread
                          * and close() */
                         break;
@@ -300,7 +305,7 @@ public class AdbConnection implements Closeable {
      */
     public AdbStream open(String destination) throws UnsupportedEncodingException, IOException, InterruptedException
     {
-        int localId = ++lastLocalId;
+        int localId = lastLocalId.incrementAndGet();
 
         if (!connectAttempted)
             throw new IllegalStateException("connect() must be called first");
@@ -320,17 +325,21 @@ public class AdbConnection implements Closeable {
         openStreams.put(localId, stream);
 
         /* Send the open */
-        outputStream.write(AdbProtocol.generateOpen(localId, destination));
-        outputStream.flush();
+        synchronized (outputStream) {
+            outputStream.write(AdbProtocol.generateOpen(localId, destination));
+            outputStream.flush();
+        }
 
         /* Wait for the connection thread to receive the OKAY */
         synchronized (stream) {
-            stream.wait();
+            /* The reply may already have arrived, so check before waiting */
+            while (!stream.opened && !stream.isClosed())
+                stream.wait();
         }
 
         /* Check if the open was rejected */
-        if (stream.isClosed())
-            throw new ConnectException("Stream open actively rejected by remote peer");
+        if (!stream.opened)
+            throw new ConnectException("Stream open rejected: " + destination);
 
         /* We're fully setup now */
         return stream;

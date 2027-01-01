@@ -9,6 +9,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -184,6 +187,16 @@ fun ConsoleScreen(
             Toggle("Logcat", state.logcatMode) { state.logcatMode = true }
             Spacer(Modifier.weight(1f))
             Toggle("Wrap", state.wrap) { state.wrap = !state.wrap }
+            val clipboard = LocalClipboardManager.current
+            IconButton(onClick = {
+                val text = if (state.logcatMode)
+                    state.lines.joinToString("\n") { "${it.time} ${it.level}/${it.tag}: ${it.message}" }
+                else state.shell.joinToString("\n")
+                // A very large clipboard can crash the app, so keep the latest part
+                clipboard.setText(AnnotatedString(text.takeLast(100_000)))
+            }) {
+                Icon(Icons.Default.ContentCopy, "Copy all", tint = TextSecondary)
+            }
             IconButton(onClick = { if (state.logcatMode) state.clear() else state.clearShell() }) {
                 Icon(Icons.Default.DeleteSweep, "Clear", tint = TextSecondary)
             }
@@ -244,17 +257,19 @@ private fun ColumnScope.ShellPane(adbClient: AdbClient, state: ConsoleState) {
         Modifier.weight(1f).panel()
             .then(if (state.wrap) Modifier else Modifier.horizontalScroll(horizontal))
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = (if (state.wrap) Modifier.fillMaxWidth() else Modifier.width(1400.dp))
-                .fillMaxHeight()
-                .padding(8.dp)
-        ) {
-            if (state.shell.isEmpty()) {
-                item { Text("Run a command to see its output here.", style = mono, color = TextDim) }
-            }
-            items(state.shell.size) { index ->
-                Text(state.shell[index], style = mono, color = AccentSuccess, softWrap = state.wrap)
+        SelectionContainer {
+            LazyColumn(
+                state = listState,
+                modifier = (if (state.wrap) Modifier.fillMaxWidth() else Modifier.width(1400.dp))
+                    .fillMaxHeight()
+                    .padding(8.dp)
+            ) {
+                if (state.shell.isEmpty()) {
+                    item { Text("Run a command to see its output here.", style = mono, color = TextDim) }
+                }
+                items(state.shell.size) { index ->
+                    Text(state.shell[index], style = mono, color = AccentSuccess, softWrap = state.wrap)
+                }
             }
         }
     }
@@ -330,20 +345,22 @@ private fun ColumnScope.LogcatPane(adbClient: AdbClient, state: ConsoleState) {
         Modifier.weight(1f).panel()
             .then(if (state.wrap) Modifier else Modifier.horizontalScroll(horizontal))
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = (if (state.wrap) Modifier.fillMaxWidth() else Modifier.width(1400.dp))
-                .fillMaxHeight()
-                .padding(8.dp)
-        ) {
-            itemsIndexed(shown) { index, entry ->
-                val previous = shown.getOrNull(index - 1)
-                LogRow(
-                    entry,
-                    state.packages[entry.pid],
-                    showHeader = previous == null || previous.pid != entry.pid || previous.tag != entry.tag,
-                    wrap = state.wrap
-                )
+        SelectionContainer {
+            LazyColumn(
+                state = listState,
+                modifier = (if (state.wrap) Modifier.fillMaxWidth() else Modifier.width(1400.dp))
+                    .fillMaxHeight()
+                    .padding(8.dp)
+            ) {
+                itemsIndexed(shown) { index, entry ->
+                    val previous = shown.getOrNull(index - 1)
+                    LogRow(
+                        entry,
+                        state.packages[entry.pid],
+                        showHeader = previous == null || previous.pid != entry.pid || previous.tag != entry.tag,
+                        wrap = state.wrap
+                    )
+                }
             }
         }
     }

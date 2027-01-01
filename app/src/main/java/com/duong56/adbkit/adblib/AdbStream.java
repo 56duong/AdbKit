@@ -28,7 +28,10 @@ public class AdbStream implements Closeable {
     private Queue<byte[]> readQueue;
 
     /** Indicates whether the connection is closed already */
-    private boolean isClosed;
+    private volatile boolean isClosed;
+
+    /** Set once the peer has accepted the stream, even if it closed right after */
+    volatile boolean opened;
 
     /**
      * Creates a new AdbStream object on the specified AdbConnection
@@ -66,8 +69,10 @@ public class AdbStream implements Closeable {
     {
         /* Generate and send a READY packet */
         byte[] packet = AdbProtocol.generateReady(localId, remoteId);
-        adbConn.outputStream.write(packet);
-        adbConn.outputStream.flush();
+        synchronized (adbConn.outputStream) {
+            adbConn.outputStream.write(packet);
+            adbConn.outputStream.flush();
+        }
     }
 
     /**
@@ -173,10 +178,12 @@ public class AdbStream implements Closeable {
 
         /* Generate a WRITE packet and send it */
         byte[] packet = AdbProtocol.generateWrite(localId, remoteId, payload);
-        adbConn.outputStream.write(packet);
+        synchronized (adbConn.outputStream) {
+            adbConn.outputStream.write(packet);
 
-        if (flush)
-            adbConn.outputStream.flush();
+            if (flush)
+                adbConn.outputStream.flush();
+        }
     }
 
     /**
@@ -195,8 +202,10 @@ public class AdbStream implements Closeable {
         }
 
         byte[] packet = AdbProtocol.generateClose(localId, remoteId);
-        adbConn.outputStream.write(packet);
-        adbConn.outputStream.flush();
+        synchronized (adbConn.outputStream) {
+            adbConn.outputStream.write(packet);
+            adbConn.outputStream.flush();
+        }
     }
 
     /**

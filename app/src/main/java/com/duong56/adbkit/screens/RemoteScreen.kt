@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -170,12 +171,14 @@ fun RemoteScreen(
                         modifier = Modifier.size(10.dp).clip(CircleShape)
                             .background(if (isConnected) AccentSuccess else AccentDanger)
                     )
-                    Text(
-                        statusMessage,
-                        color = if (isConnected) AccentSuccess else TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    SelectionContainer {
+                        Text(
+                            statusMessage,
+                            color = if (isConnected) AccentSuccess else TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -304,7 +307,9 @@ fun RemoteScreen(
                             if (!sendingFile) sendPickedFile()
                         }
                     }
-                    if (fileStatus.isNotEmpty()) Text(fileStatus, color = TextSecondary, fontSize = 11.sp)
+                    if (fileStatus.isNotEmpty()) SelectionContainer {
+                        Text(fileStatus, color = TextSecondary, fontSize = 11.sp)
+                    }
                 }
 
                 // Media control

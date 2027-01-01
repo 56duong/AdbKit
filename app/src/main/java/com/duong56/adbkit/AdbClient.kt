@@ -6,6 +6,7 @@ import android.util.Log
 import com.duong56.adbkit.adblib.AdbBase64
 import com.duong56.adbkit.adblib.AdbConnection
 import com.duong56.adbkit.adblib.AdbCrypto
+import com.duong56.adbkit.adblib.AdbProtocol
 import com.duong56.adbkit.adblib.AdbStream
 import java.io.IOException
 import java.io.InputStream
@@ -394,7 +395,9 @@ class AdbClient {
             val target = "$remotePath,33188".toByteArray(Charsets.UTF_8)
             stream.write(packet("SEND", target.size, target))
 
-            val buffer = ByteArray(minOf(conn.getMaxData() - 64, 4096))
+            // A packet must fit the payload limit, including the 8-byte "DATA" header
+            val maxPayload = minOf(conn.getMaxData(), AdbProtocol.CONNECT_MAXDATA)
+            val buffer = ByteArray(maxPayload - 8)
             var sent = 0L
             while (true) {
                 val read = input.read(buffer)
